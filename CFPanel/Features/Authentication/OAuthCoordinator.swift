@@ -5,58 +5,24 @@ import UIKit
 
 nonisolated enum OAuthDiagnostics {
     private static let logger = Logger(subsystem: "org.zhaohe.CFPanel", category: "OAuth")
-    private static let sensitiveQueryItemNames: Set<String> = [
-        "access_token",
-        "client_id",
-        "code",
-        "code_challenge",
-        "code_verifier",
-        "refresh_token",
-        "state",
-        "token"
-    ]
-
     static func notice(_ message: @autoclosure () -> String) {
         let resolvedMessage = message()
-        logger.notice("\(resolvedMessage, privacy: .public)")
-#if DEBUG
-        print("[CFPanel OAuth] \(resolvedMessage)")
-#endif
+        logger.notice("\(resolvedMessage, privacy: .private)")
     }
 
     static func error(_ message: @autoclosure () -> String) {
         let resolvedMessage = message()
-        logger.error("\(resolvedMessage, privacy: .public)")
-#if DEBUG
-        print("[CFPanel OAuth] ERROR \(resolvedMessage)")
-#endif
+        logger.error("\(resolvedMessage, privacy: .private)")
     }
 
-    static func redactSecret(_ value: String?, prefix: Int = 6, suffix: Int = 4) -> String {
+    static func redactSecret(_ value: String?) -> String {
         guard let value else { return "<nil>" }
-        guard value.isEmpty == false else { return "<empty>" }
-        let visibleCount = prefix + suffix
-        guard value.count > visibleCount else { return String(repeating: "*", count: value.count) }
-        let prefixValue = String(value.prefix(prefix))
-        let suffixValue = String(value.suffix(suffix))
-        return "\(prefixValue)...\(suffixValue)"
+        return value.isEmpty ? "<empty>" : "<redacted>"
     }
 
     static func describeURL(_ url: URL?) -> String {
-        guard let url else { return "<nil-url>" }
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            return url.absoluteString
-        }
-
-        components.queryItems = components.queryItems?.map { item in
-            guard let value = item.value else { return item }
-            if sensitiveQueryItemNames.contains(item.name) {
-                return URLQueryItem(name: item.name, value: redactSecret(value))
-            }
-            return item
-        }
-
-        return components.string ?? url.absoluteString
+        // OAuth callback values can appear in any URL component.
+        return url == nil ? "<nil-url>" : "<redacted-url>"
     }
 
     static func describeDate(_ date: Date) -> String {
@@ -187,9 +153,7 @@ final class OAuthCoordinator {
 
         if let error = queryItems.first(where: { $0.name == "error" })?.value {
             let description = queryItems.first(where: { $0.name == "error_description" })?.value
-            OAuthDiagnostics.error(
-                "OAuth callback returned error=\(error) description=\(description ?? "<none>")."
-            )
+            OAuthDiagnostics.error("OAuth callback returned an error.")
             if error == "invalid_scope", let description, description.isEmpty == false {
                 let suggestedMessage = """
                 Cloudflare OAuth client scope configuration is incomplete.
@@ -269,12 +233,9 @@ final class OAuthCoordinator {
         }
         OAuthDiagnostics.notice("Token exchange returned HTTP \(httpResponse.statusCode).")
         guard (200...299).contains(httpResponse.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? ""
-            OAuthDiagnostics.error(
-                "Token exchange failed. status=\(httpResponse.statusCode) body=\(body.isEmpty ? "<empty>" : body)"
-            )
+            OAuthDiagnostics.error("Token exchange failed. status=\(httpResponse.statusCode)")
             throw CloudflareAPIError.api(
-                body.isEmpty ? "Cloudflare OAuth token exchange failed." : body
+                "Cloudflare OAuth token exchange failed."
             )
         }
 
@@ -347,10 +308,7 @@ final class OAuthCoordinator {
         }
         OAuthDiagnostics.notice("Refresh token request returned HTTP \(httpResponse.statusCode).")
         guard (200...299).contains(httpResponse.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? ""
-            OAuthDiagnostics.error(
-                "Refresh token request failed. status=\(httpResponse.statusCode) body=\(body.isEmpty ? "<empty>" : body)"
-            )
+            OAuthDiagnostics.error("Refresh token request failed. status=\(httpResponse.statusCode)")
             throw CloudflareAPIError.unauthorized
         }
 
@@ -401,7 +359,7 @@ final class OAuthCoordinator {
 
         let userInfo = try? JSONDecoder().decode(OAuthUserInfo.self, from: data)
         OAuthDiagnostics.notice(
-            "OAuth user info resolved. email=\(userInfo?.email ?? "<nil>") name=\(userInfo?.name ?? "<nil>")."
+            "OAuth user info request returned a decodable profile: \(userInfo != nil)."
         )
         return userInfo
     }
@@ -418,25 +376,21 @@ final class OAuthCoordinator {
         }
         OAuthDiagnostics.notice("Accounts lookup returned HTTP \(httpResponse.statusCode).")
         guard (200...299).contains(httpResponse.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? ""
-            OAuthDiagnostics.error(
-                "Accounts lookup failed. status=\(httpResponse.statusCode) body=\(body.isEmpty ? "<empty>" : body)"
-            )
+            OAuthDiagnostics.error("Accounts lookup failed. status=\(httpResponse.statusCode)")
             throw CloudflareAPIError.api(
-                body.isEmpty ? "Cloudflare OAuth could not resolve available accounts." : body
+                "Cloudflare OAuth could not resolve available accounts."
             )
         }
 
         let envelope = try JSONDecoder().decode(CloudflareEnvelope<[OAuthAccount]>.self, from: data)
         guard envelope.success else {
             let message = envelope.errors?.first?.diagnosticText ?? "Cloudflare OAuth could not resolve available accounts."
-            OAuthDiagnostics.error("Accounts lookup returned success=false message=\(message)")
+            OAuthDiagnostics.error("Cloudflare accounts lookup was unsuccessful.")
             throw CloudflareAPIError.api(message)
         }
 
         let accounts = envelope.result ?? []
-        let names = accounts.prefix(3).map(\.name).joined(separator: ", ")
-        OAuthDiagnostics.notice("Accounts lookup succeeded. count=\(accounts.count) sample=\(names)")
+        OAuthDiagnostics.notice("Accounts lookup succeeded. count=\(accounts.count).")
         return accounts
     }
 

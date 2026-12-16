@@ -73,17 +73,17 @@ final class AppModel {
     func logDebug(_ message: @autoclosure () -> String) {
         guard verboseLoggingEnabled else { return }
         let resolvedMessage = message()
-        logger.debug("\(resolvedMessage, privacy: .public)")
+        logger.debug("\(resolvedMessage, privacy: .private)")
     }
 
     func logNotice(_ message: @autoclosure () -> String) {
         guard verboseLoggingEnabled else { return }
         let resolvedMessage = message()
-        logger.notice("\(resolvedMessage, privacy: .public)")
+        logger.notice("\(resolvedMessage, privacy: .private)")
     }
 
     func logError(_ message: @autoclosure () -> String) {
         let resolvedMessage = message()
-        logger.error("\(resolvedMessage, privacy: .public)")
+        logger.error("\(resolvedMessage, privacy: .private)")
     }
 }
