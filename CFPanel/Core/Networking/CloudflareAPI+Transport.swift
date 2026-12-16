@@ -269,7 +269,7 @@ extension CloudflareAPI {
                 await logHTTP(
                     request: request,
                     response: http,
-                    data: data,
+                    byteCount: data.count,
                     attempt: attemptIndex,
                     durationMilliseconds: durationMilliseconds
                 )
@@ -338,7 +338,7 @@ extension CloudflareAPI {
 
                 attempt += 1
                 logNotice(
-                    "Retrying \(method) \(url) after transport error: \(error.localizedDescription). Attempt \(attempt)."
+                    "Retrying \(method) \(url) after transport error: \(networkErrorSummary(error)). Attempt \(attempt)."
                 )
                 try await Task.sleep(nanoseconds: retryDelayNanoseconds(for: attempt, response: nil))
             }
@@ -422,35 +422,12 @@ extension CloudflareAPI {
     }
 
     func networkErrorSummary(_ error: Error) -> String {
-        let nsError = error as NSError
-        var parts = [
-            "\(nsError.domain)(\(nsError.code))",
-            error.localizedDescription
-        ]
-
         if let urlError = error as? URLError {
-            parts.append("URLError.\(urlError.code)")
+            return "URLError(\(urlError.code.rawValue))"
         }
 
-        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
-            parts.append("underlying=\(underlying.domain)(\(underlying.code))")
-
-            if let sslCode = underlying.userInfo["_kCFStreamErrorCodeKey"] {
-                parts.append("sslCode=\(sslCode)")
-            }
-            if let sslDomain = underlying.userInfo["_kCFStreamErrorDomainKey"] {
-                parts.append("sslDomain=\(sslDomain)")
-            }
-            if let originalSSLValue = underlying.userInfo["_kCFNetworkCFStreamSSLErrorOriginalValue"] {
-                parts.append("sslOriginal=\(originalSSLValue)")
-            }
-        }
-
-        if let failingURL = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL {
-            parts.append("failingURL=\(networkLogPath(from: failingURL))")
-        }
-
-        return parts.joined(separator: " | ")
+        // Descriptions and userInfo may include request URLs, headers, or server data.
+        return "Transport error (\((error as NSError).code))"
     }
 
     func isResponseValidationError(_ error: Error) -> Bool {
@@ -540,7 +517,7 @@ extension CloudflareAPI {
         } catch {
             logError("Failed to decode Cloudflare envelope into \(String(describing: type)).")
             throw CloudflareAPIError.decoding(
-                "Failed to decode Cloudflare response. Enable CFPANEL_LOG_RESPONSE_BODIES=1 in the debug environment to inspect the payload."
+                "Failed to decode Cloudflare response."
             )
         }
     }
@@ -599,10 +576,9 @@ extension CloudflareAPI {
             if let payload = try? decoder.decode(CloudflareEnvelope<EmptyPayload>.self, from: data) {
                 throw CloudflareAPIError.httpStatus(http.statusCode, envelopeMessage(from: payload))
             }
-            let body = readableBody(from: data)
             throw CloudflareAPIError.httpStatus(
                 http.statusCode,
-                body.isEmpty ? "Cloudflare returned an unreadable response body." : body
+                "Cloudflare returned an unexpected response."
             )
         }
     }
@@ -707,7 +683,7 @@ extension CloudflareAPI {
     func logHTTP(
         request: URLRequest,
         response: URLResponse,
-        data: Data,
+        byteCount: Int,
         attempt: Int,
         durationMilliseconds: Int
     ) async {
@@ -725,57 +701,10 @@ extension CloudflareAPI {
         let method = request.httpMethod ?? "UNKNOWN"
         let url = networkLogPath(from: request.url)
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-        let body = loggedResponsePreview(for: request, data: data)
 
-        logDebug("HTTP \(status) \(method) \(url) Response: \(body)")
+        // Log metadata only, even in debug builds. API payloads may contain secrets.
+        logDebug("HTTP \(status) \(method) \(url) Response: \(byteCount) bytes")
 #endif
-    }
-
-    func loggedResponsePreview(for request: URLRequest, data: Data) -> String {
-        guard shouldLogResponseBody(for: request) else {
-            return "<redacted; \(data.count) bytes>"
-        }
-
-        let body = readableBody(from: data)
-        let maxLength = 1200
-        guard body.count > maxLength else {
-            return body
-        }
-
-        let truncated = body.prefix(maxLength)
-        return "\(truncated)… <truncated>"
-    }
-
-    func shouldLogResponseBody(for request: URLRequest) -> Bool {
-        // Response bodies frequently contain zone inventory, analytics, or KV data.
-        // Keep the default debug log safe, and require an explicit local opt-in to inspect payloads.
-        guard ProcessInfo.processInfo.environment["CFPANEL_LOG_RESPONSE_BODIES"] == "1" else {
-            return false
-        }
-
-        guard let path = request.url?.path(percentEncoded: false) else {
-            return true
-        }
-
-        let alwaysRedactedFragments = [
-            "/storage/kv/",
-            "/dns_records/export",
-            "/tokens/verify"
-        ]
-
-        return alwaysRedactedFragments.contains(where: { path.contains($0) }) == false
-    }
-
-    func readableBody(from data: Data) -> String {
-        guard data.isEmpty == false else {
-            return "<empty>"
-        }
-
-        if let text = String(data: data, encoding: .utf8) {
-            return text
-        }
-
-        return "<non-UTF8 body: \(data.count) bytes>"
     }
 
     func createMultipartBody(fields: [MultipartFormField], boundary: String) -> Data {

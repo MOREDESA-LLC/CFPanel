@@ -357,7 +357,7 @@ extension CloudflareAPI {
             return try decoder.decode(Response.self, from: data)
         } catch {
             throw CloudflareAPIError.decoding(
-                "Failed to decode GraphQL response. Enable CFPANEL_LOG_RESPONSE_BODIES=1 in the debug environment to inspect the payload."
+                "Failed to decode GraphQL response."
             )
         }
     }

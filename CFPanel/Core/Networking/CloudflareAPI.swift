@@ -73,17 +73,17 @@ actor CloudflareAPI {
     func logDebug(_ message: @autoclosure () -> String) {
         guard Self.verboseLoggingEnabled else { return }
         let resolvedMessage = message()
-        Self.logger.debug("\(resolvedMessage, privacy: .public)")
+        Self.logger.debug("\(resolvedMessage, privacy: .private)")
     }
 
     func logNotice(_ message: @autoclosure () -> String) {
         guard Self.verboseLoggingEnabled else { return }
         let resolvedMessage = message()
-        Self.logger.notice("\(resolvedMessage, privacy: .public)")
+        Self.logger.notice("\(resolvedMessage, privacy: .private)")
     }
 
     func logError(_ message: @autoclosure () -> String) {
         let resolvedMessage = message()
-        Self.logger.error("\(resolvedMessage, privacy: .public)")
+        Self.logger.error("\(resolvedMessage, privacy: .private)")
     }
 }

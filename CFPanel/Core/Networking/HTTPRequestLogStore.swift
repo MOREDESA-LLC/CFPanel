@@ -134,9 +134,13 @@ final class HTTPRequestLogStore {
     }
 
     nonisolated private static func redactedPath(from url: URL) -> String {
-        let path = url.path(percentEncoded: false)
+        // Split before decoding so a slash inside an encoded KV key stays within one segment.
+        let path = url.path(percentEncoded: true)
         guard path.isEmpty == false else { return "/" }
-        let segments = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let segments = path.split(separator: "/", omittingEmptySubsequences: true).map {
+            let segment = String($0)
+            return segment.removingPercentEncoding ?? segment
+        }
 
         let redactedSegments = segments
             .enumerated()
